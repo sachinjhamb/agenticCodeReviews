@@ -1,0 +1,85 @@
+name: Tiered AI Verification Pipeline
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+
+jobs:
+  # Stage 1: Zero-token deterministic gates (Fail Fast)
+  deterministic-gates:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lint, Typecheck & Unit Tests
+        run: ruff check . && mypy . && pytest --tb=short
+      - name: Anti-Tampering, Secrets & SAST Gate
+        run: ./scripts/run-security-baseline.sh "origin/${{ github.base_ref }}"
+
+  # Stage 2: Risk classification & AST slicing
+  classify-and-slice:
+    needs: deterministic-gates
+    runs-on: ubuntu-latest
+    outputs:
+      risk_tier: ${{ steps.route.outputs.tier }}
+      model_id: ${{ steps.route.outputs.model }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: route
+        name: Classify Risk Tier & Model Route
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          if echo "$CHANGED" | grep -qE "^(auth/|services/billing/|migrations/)"; then
+            echo "tier=tier3" >> $GITHUB_OUTPUT
+            echo "model=frontier-reasoning-tier" >> $GITHUB_OUTPUT
+          elif echo "$CHANGED" | grep -qE "^(services/|api/)"; then
+            echo "tier=tier2" >> $GITHUB_OUTPUT
+            echo "model=mid-tier-coding" >> $GITHUB_OUTPUT
+          else
+            echo "tier=tier1" >> $GITHUB_OUTPUT
+            echo "model=fast-lightweight" >> $GITHUB_OUTPUT
+          fi
+      - name: Build AST + Caller Context Slice
+        run: |
+          python3 scripts/slice_context.py \
+            --base "origin/${{ github.base_ref }}" \
+            --spec ".specs/${{ github.head_ref }}.md" \
+            --out context_slice.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: context-slice
+          path: context_slice.json
+
+  # Stage 3: Budget-capped independent AI review + immutable audit log
+  ai-review:
+    needs: classify-and-slice
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: context-slice
+      - name: Run Cache-First Reviewer Agent
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAX_OUTPUT_TOKENS: 1500
+        run: |
+          python3 scripts/run_reviewer.py \
+            --static-rules .ai/review.md \
+            --schema schemas/review-findings.schema.json \
+            --slice context_slice.json \
+            --model "${{ needs.classify-and-slice.outputs.model_id }}" \
+            --tier "${{ needs.classify-and-slice.outputs.risk_tier }}" \
+            --audit-out audit-record.json
+      - name: Archive Immutable Audit Record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-record-${{ github.sha }}
+          path: audit-record.json
+          retention-days: 90

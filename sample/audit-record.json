@@ -1,0 +1,17 @@
+{
+    "timestamp_utc": "2026-11-30T14:22:09.418201+00:00",
+    "commit_sha": "8f3c91a2e4b7d901c2a54e1b90f8c312d4a6e789",
+    "pr_number": "412",
+    "policy_version": "2.4.0",
+    "risk_tier": "tier3",
+    "model_id": "mid-tier-coding",
+    "verdict": "pass",
+    "blocking_count": 0,
+    "token_usage": {
+        "fresh_input_tokens": 8120,
+        "cached_input_tokens": 23880,
+        "output_tokens": 145,
+        "estimated_usd": 0.02247
+    },
+    "sha256_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

@@ -1,0 +1,8 @@
+# Tier 3 High-Risk Boundaries (require 2 approvals via branch ruleset)
+/services/billing/      @billing-leads @security-eng
+/auth/                  @identity-leads @security-eng
+/migrations/            @db-reliability @platform-arch
+
+# Governance Protection (agents cannot silently relax review rules)
+/.ai/                   @platform-arch @security-eng
+/.github/workflows/     @platform-arch @security-eng
